@@ -26,6 +26,8 @@
     padding:10px 16px;border-bottom:1px solid var(--line);color:var(--dim);
     font-size:12px;letter-spacing:.14em;flex:0 0 auto;user-select:none}
   header .grpL{display:flex;align-items:center;gap:14px;min-width:0}
+  header .brand{color:var(--hot);font-weight:600;letter-spacing:.34em;flex:0 0 auto;
+    text-shadow:0 0 12px #e8efe633}
   header .id{color:var(--ink);flex:0 0 auto}
   header .ca{color:var(--dim);letter-spacing:.06em;cursor:pointer;white-space:nowrap;
     overflow:hidden;text-overflow:ellipsis;max-width:40vw}
@@ -65,6 +67,7 @@
 <body>
   <header>
     <span class="grpL">
+      <span class="brand">SIGNAL</span>
       <span class="id" id="hid">0x····</span>
       <span class="ca" id="hca" data-ca="{{CA}}" title="click to copy"><b>CA</b> {{CA}}</span>
     </span>

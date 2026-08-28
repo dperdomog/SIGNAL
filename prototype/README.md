@@ -87,10 +87,49 @@ context, or let the model sign/move funds on its own. Two hard reasons:
    mock/ignore those, but you never want a real key anywhere near a public LLM output.
 
 So the entity *talks about* its wallet as narrative; it never holds the literal secret.
-If you later want it to **actually** act on-chain, that goes through a separate guarded
-executor — key in a server env var (never in the prompt), a fixed allowlist of actions,
-hard spend caps, and/or human approval — not "model does whatever it wants with a live
-key." Happy to build that as its own step when you're ready.
+
+## On-chain executor (optional, guarded)
+
+`executor.mjs` lets the entity **actually** move value — safely. It ships **disabled
+and dry-run**, so nothing happens until you deliberately arm it.
+
+How it stays un-drainable:
+- The model never sees the key or any address. It proposes an intent with a **target
+  label** (e.g. `"burn"`); the server maps label → address from *your* config. Unknown
+  labels are rejected.
+- The key lives only in `EXECUTOR_PRIVATE_KEY` (server env) — never logged, broadcast,
+  or put in a prompt.
+- Every action is bounded: **allowlist** of destinations, **max SOL per action**, **max
+  SOL per day**, and a **cooldown**. Over any limit → rejected.
+- Default requires **human approval**; you review and release each intent yourself.
+
+### Arm it (env vars)
+
+| Var | Default | Meaning |
+|---|---|---|
+| `EXECUTOR_ENABLED` | `false` | Master switch. Also needs a non-empty allowlist to actually arm. |
+| `EXECUTOR_DRY_RUN` | `true` | Simulate + record, don't broadcast. Flip to `false` for real sends. |
+| `EXECUTOR_AUTO` | `false` | `false` = every intent waits for your approval. `true` = auto-run within caps. |
+| `EXECUTOR_PRIVATE_KEY` | — | base58 secret key of the entity's wallet (a dedicated hot wallet, small balance). |
+| `EXECUTOR_ALLOWLIST` | — | `label:address,label:address` — the ONLY destinations that exist to the model. |
+| `EXECUTOR_MAX_SOL` | `0.05` | Max SOL per action. |
+| `EXECUTOR_DAILY_SOL` | `0.2` | Max SOL per UTC day. |
+| `EXECUTOR_COOLDOWN_MS` | `3600000` | Min time between real sends. |
+| `RPC_URL` | mainnet public | Your Solana RPC. |
+| `ADMIN_TOKEN` | — | Secret for the owner endpoints below. |
+
+### Owner endpoints (send header `x-admin-token: <ADMIN_TOKEN>`)
+
+- `GET /admin/pending` → the queue of proposed intents + recent history.
+- `POST /admin/approve {"id":"i3"}` → execute one (dry-run or real per `EXECUTOR_DRY_RUN`).
+- `POST /admin/reject  {"id":"i3"}` → drop one.
+
+`GET /health` shows the executor's public status (armed? auto? dry-run? wallet pubkey,
+caps, spent-today, pending count) — never the key.
+
+> Recommended path: arm with `EXECUTOR_DRY_RUN=true` first and watch the queue and the
+> `// wallet: … simulated` log lines for a while. Only set `EXECUTOR_DRY_RUN=false` once
+> you trust what it proposes, and keep only a small balance in the wallet.
 
 ## Architecture
 
