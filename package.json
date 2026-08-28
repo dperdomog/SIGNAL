@@ -1,0 +1,18 @@
+{
+  "name": "pumpfun-deployer",
+  "version": "1.0.0",
+  "description": "Config-driven CLI for deploying a token on pump.fun",
+  "type": "module",
+  "scripts": {
+    "deploy": "node deploy.js",
+    "dry-run": "node deploy.js --dry-run"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@solana/web3.js": "^1.95.0",
+    "bs58": "^6.0.0",
+    "dotenv": "^16.4.0"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "signal-entity",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Enigmatic log-stream entity backed by a real Claude model",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.68.0"
+  }
+}
