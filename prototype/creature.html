@@ -25,10 +25,18 @@
   header{display:flex;justify-content:space-between;align-items:center;gap:12px;
     padding:10px 16px;border-bottom:1px solid var(--line);color:var(--dim);
     font-size:12px;letter-spacing:.14em;flex:0 0 auto;user-select:none}
-  header .id{color:var(--ink)}
+  header .grpL{display:flex;align-items:center;gap:14px;min-width:0}
+  header .id{color:var(--ink);flex:0 0 auto}
+  header .ca{color:var(--dim);letter-spacing:.06em;cursor:pointer;white-space:nowrap;
+    overflow:hidden;text-overflow:ellipsis;max-width:40vw}
+  header .ca:hover{color:var(--ink)}
+  header .ca b{color:var(--dimmer);font-weight:400}
   header .st{color:var(--dim);flex:1;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  header .snd{cursor:pointer;color:var(--dimmer);border:1px solid var(--line);padding:2px 8px;border-radius:3px}
-  header .snd.on{color:var(--ink);border-color:var(--dim)}
+  header .live{display:flex;align-items:center;gap:7px;color:var(--ink);white-space:nowrap;flex:0 0 auto}
+  header .live .dot{width:7px;height:7px;border-radius:50%;background:#4be08b;box-shadow:0 0 7px #4be08b;animation:beat 2s ease-in-out infinite}
+  header .live.off{color:var(--dim)}
+  header .live.off .dot{background:var(--dimmer);box-shadow:none;animation:none}
+  @keyframes beat{50%{opacity:.35}}
 
   main{flex:1 1 auto;overflow-y:auto;padding:16px 16px 4px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
   main::-webkit-scrollbar{width:8px}
@@ -56,9 +64,12 @@
 </head>
 <body>
   <header>
-    <span class="id" id="hid">0x····</span>
+    <span class="grpL">
+      <span class="id" id="hid">0x····</span>
+      <span class="ca" id="hca" data-ca="{{CA}}" title="click to copy"><b>CA</b> {{CA}}</span>
+    </span>
     <span class="st" id="hst">connecting…</span>
-    <span class="snd" id="snd">◊ sound off</span>
+    <span class="live off" id="hlive"><span class="dot"></span><span id="hlivetxt">offline</span></span>
   </header>
   <main id="log"></main>
   <footer>
@@ -91,7 +102,6 @@ function typeInto(el,text,quiet){
   const t=setInterval(()=>{
     if(i>=text.length){clearInterval(t);cur.remove();return;}
     el.append(text[i++]);
-    if(!quiet&&i%2===0)tick();
     const near=logEl.scrollHeight-logEl.scrollTop-logEl.clientHeight<120;
     if(near)logEl.scrollTop=logEl.scrollHeight;
   },speed);
@@ -100,28 +110,23 @@ function rawLine(html,cls){const d=document.createElement("div");d.className="ln
   d.innerHTML=html;logEl.appendChild(d);logEl.scrollTop=logEl.scrollHeight;}
 function esc(s){return String(s).replace(/</g,"&lt;");}
 
-/* ---------------- audio (kenney) ---------------- */
-const A={enabled:false};
-function mk(src,vol,loop){const a=new Audio(src);a.volume=vol;a.loop=!!loop;return a;}
-function initAudio(){A.ambient=mk("assets/audio/ambient.ogg",0.11,true);
-  A.tick=[mk("assets/audio/tick.ogg",0.10),mk("assets/audio/tick2.ogg",0.09)];
-  A.event=mk("assets/audio/event.ogg",0.18);A.wake=mk("assets/audio/wake.ogg",0.22);}
-function tick(){if(!A.enabled||!A.tick)return;const a=A.tick[Math.random()<.5?0:1];try{a.currentTime=0;a.play().catch(()=>{});}catch(e){}}
-function evt(a){if(!A.enabled||!a)return;try{a.currentTime=0;a.play().catch(()=>{});}catch(e){}}
-function enableSound(){if(A.enabled)return;A.enabled=true;$("#snd").classList.add("on");$("#snd").textContent="◊ sound on";
-  A.ambient.play().catch(()=>{});evt(A.wake);}
-$("#snd").onclick=()=>{if(!A.enabled)enableSound();
-  else{A.enabled=false;$("#snd").classList.remove("on");$("#snd").textContent="◊ sound off";A.ambient.pause();}};
-window.addEventListener("keydown",enableSound,{once:true});
-window.addEventListener("click",e=>{if(e.target.id!=="snd")enableSound();},{once:true});
-
-/* ---------------- header ---------------- */
+/* ---------------- header + live count ---------------- */
 function setHeader(st){
   if(!st)return;
   $("#hid").textContent=st.id||"0x····";
-  const who=st.viewers!=null?` · ${st.viewers} watching`:"";
-  $("#hst").textContent=`uptime ${st.uptime} · ${st.word}${who}`;
+  $("#hst").textContent=`uptime ${st.uptime} · ${st.word}`;
+  const live=$("#hlive");
+  if(st.viewers!=null){ live.classList.remove("off"); $("#hlivetxt").textContent=`${st.viewers} online`; }
+  else { live.classList.add("off"); $("#hlivetxt").textContent="offline"; }
 }
+
+/* ---------------- CA: click to copy ---------------- */
+$("#hca").addEventListener("click",()=>{
+  const v=$("#hca").dataset.ca||""; if(!v)return;
+  const done=()=>{const el=$("#hca"),html=el.innerHTML;el.innerHTML="<b>CA</b> copied";setTimeout(()=>{el.innerHTML=html;},900);};
+  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(v).then(done).catch(()=>{});
+  else done();
+});
 
 /* ---------------- transmit ---------------- */
 let ONLINE=false;
@@ -148,7 +153,7 @@ function connect(){
         rawLine('<span class="ts">--:--:--.---</span> <span class="src">['+(l.src+"    ").slice(0,4)+']</span> <span class="msg">'+esc(l.msg)+'</span>',"ln "+l.src+(l.cls?" "+l.cls:"")+" redraw");
       });
       setHeader(m.state);
-    } else if(m.t==="line"){ emit(m.src,m.msg,m.cls); if(m.cls==="sys"&&/threshold/.test(m.msg))evt(A.event); }
+    } else if(m.t==="line"){ emit(m.src,m.msg,m.cls); }
     else if(m.t==="state"){ setHeader(m.state); }
   };
   es.onerror=()=>{ if(!started){ es.close(); startOffline(); } };
@@ -185,7 +190,7 @@ function offHeader(){setHeader({id:"0x····",uptime:"—",word:OWORD[otier()]
 function obeat(){
   if(!document.hidden){const before=otier();OFF.pulses++;OFF.drift=Math.max(0,OFF.drift-0.15);
     const g=ogen();emit(g.src,g.msg,g.cls);
-    if(otier()>before){evt(A.event);setTimeout(()=>emit("core",`// threshold crossed. state → ${OWORD[otier()]}.`,"sys"),400);}
+    if(otier()>before){setTimeout(()=>emit("core",`// threshold crossed. state → ${OWORD[otier()]}.`,"sys"),400);}
     offHeader();}
   setTimeout(obeat,4500+Math.random()*4000);
 }
@@ -198,7 +203,6 @@ function startOffline(){
 }
 
 /* ---------------- boot ---------------- */
-initAudio();
 connect();
 setTimeout(()=>{ if(!started) startOffline(); }, 3000); // if the stream never opens
 </script>
