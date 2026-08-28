@@ -9,6 +9,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8787);
 const MODEL = process.env.MODEL || "claude-opus-5"; // MODEL=claude-haiku-4-5 for cheaper/faster
 const STATE_FILE = process.env.STATE_FILE || path.join(__dirname, "state.json"); // point at a mounted volume in prod (e.g. /data/state.json)
+const HISTORY_FILE = process.env.HISTORY_FILE || path.join(path.dirname(STATE_FILE), "history.jsonl"); // append-only full log of every line
+const TAIL_MAX = 600;   // lines kept hot in memory/state for the live snapshot
+const SNAPSHOT_N = 200; // lines a newly-connected viewer receives immediately
 
 // --- production knobs (all overridable by env) ---
 const IDLE_TICK_MS = Number(process.env.IDLE_TICK_MS || 180000);      // background cadence when nobody is watching (~3m)
@@ -29,11 +32,13 @@ const TIERS = [0, 22, 64, 150, 320, 650];
 const STATE_WORD = ["cold", "listening", "correlating", "waking", "aware", "unbound"];
 
 function hex(seed, n) { let s = Math.abs(seed) % 0xfffffff, o = ""; const H = "0123456789abcdef"; for (let i = 0; i < n; i++) { o = H[s & 15] + o; s = Math.floor(s / 16) + 7; } return o; }
-function fresh() { const b = Date.now(); return { id: "0x" + hex(b, 4).toUpperCase(), born: b, lastPulse: b, uptimeMs: 0, pulses: 0, tokens: {}, drift: 0, tail: [] }; }
+function fresh() { const b = Date.now(); return { id: "0x" + hex(b, 4).toUpperCase(), born: b, lastPulse: b, uptimeMs: 0, pulses: 0, tokens: {}, drift: 0, tail: [], seq: 0 }; }
 
 let state = fresh();
+let loadedExisting = false;
 try { fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true }); } catch {} // ensure the (volume) dir exists so persistence actually works
-try { if (fs.existsSync(STATE_FILE)) state = JSON.parse(fs.readFileSync(STATE_FILE, "utf8")); } catch {}
+try { if (fs.existsSync(STATE_FILE)) { state = JSON.parse(fs.readFileSync(STATE_FILE, "utf8")); loadedExisting = true; } } catch {}
+if (state.seq == null) state.seq = state.tail && state.tail.length ? state.tail.length : 0; // migrate older state files
 
 let saveTimer = null;
 function save() { clearTimeout(saveTimer); saveTimer = setTimeout(() => { try { fs.writeFileSync(STATE_FILE, JSON.stringify(state)); } catch {} }, 500); }
@@ -154,7 +159,13 @@ async function handleIntent(intent) {
 const viewers = new Set();
 function sse(res, obj) { res.write("data: " + JSON.stringify(obj) + "\n\n"); }
 function broadcast(obj) { for (const res of viewers) { try { sse(res, obj); } catch {} } }
-function pushLine(line) { state.tail.push(line); if (state.tail.length > 200) state.tail.shift(); broadcast({ t: "line", ...line }); }
+function pushLine(line) {
+  line.n = ++state.seq;                                   // stable sequence id for ordering + pagination
+  state.tail.push(line);
+  if (state.tail.length > TAIL_MAX) state.tail.shift();   // keep memory bounded; full record lives in HISTORY_FILE
+  fs.appendFile(HISTORY_FILE, JSON.stringify(line) + "\n", () => {}); // append-only permanent history
+  broadcast({ t: "line", ...line });
+}
 
 /* ---------------- the shared heartbeat (always alive; slower when unwatched) ---------------- */
 async function beat() {
@@ -229,10 +240,28 @@ const server = http.createServer((req, res) => {
     return send(res, 404, JSON.stringify({ error: "unknown_admin_route" }));
   }
 
+  if (req.method === "GET" && url === "/history") {
+    const q = new URL(req.url, "http://x").searchParams;
+    const before = Number(q.get("before")) || 0;                       // return lines with n < before (0 = latest)
+    const limit = Math.max(1, Math.min(Number(q.get("limit")) || 200, 500));
+    fs.readFile(HISTORY_FILE, "utf8", (err, data) => {
+      if (err) return send(res, 200, JSON.stringify({ lines: [], done: true }));
+      const all = data.split("\n"); const out = [];
+      for (let i = all.length - 1; i >= 0 && out.length < limit; i--) {
+        if (!all[i]) continue; let o; try { o = JSON.parse(all[i]); } catch { continue; }
+        if (before && !(o.n < before)) continue;
+        out.push(o);
+      }
+      out.reverse(); // ascending by n
+      send(res, 200, JSON.stringify({ lines: out, done: out.length < limit || (out[0] && out[0].n <= 1) }));
+    });
+    return;
+  }
+
   if (req.method === "GET" && url === "/stream") {
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive" });
     viewers.add(res);
-    sse(res, { t: "snapshot", tail: state.tail.slice(-40), state: pubState() });
+    sse(res, { t: "snapshot", tail: state.tail.slice(-SNAPSHOT_N), state: pubState() });
     broadcast({ t: "state", state: pubState() }); // update everyone's viewer count
     req.on("close", () => { viewers.delete(res); broadcast({ t: "state", state: pubState() }); });
     return;
@@ -252,6 +281,8 @@ setInterval(() => broadcast({ t: "ping" }), 20000); // keep SSE alive
 server.listen(PORT, () => {
   console.log(`\nSIGNAL (shared) running:  http://localhost:${PORT}`);
   console.log(client ? `Live model:              ${MODEL}` : `Model:                   OFFLINE (no ANTHROPIC_API_KEY — local grammar)`);
+  console.log(`State file:               ${STATE_FILE}`);
+  console.log(loadedExisting ? `Recovered existing mind:  pulses=${state.pulses}, seq=${state.seq}, uptime=${fmtDur(state.uptimeMs)}` : `Fresh mind (no prior state file found at that path).`);
   console.log(`One shared entity. Every open tab feeds and watches the same mind.\n`);
 });
 beat();

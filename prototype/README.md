@@ -37,9 +37,12 @@ already pins the build + start command, so deploy is:
    the CLI). If `prototype/` isn't the repo root, set **Root Directory** = `prototype`
    in the service's Settings.
 3. **Add a persistent Volume** — Service → *Volumes* → mount at `/data`.
-   **This is not optional:** Railway wipes the container filesystem on every redeploy,
-   and `state.json` is the entity's whole memory. Without the volume it resets to a
-   newborn on each deploy.
+   **This is not optional, and it's the cause of "it loads like new after I redeploy":**
+   Railway wipes the container filesystem on every redeploy, so `state.json` (the mind)
+   and `history.jsonl` (the full log) vanish unless they live on the volume. Set
+   `STATE_FILE=/data/state.json` and the history file follows into `/data` automatically.
+   On boot the server logs `Recovered existing mind: pulses=…` when it loaded prior
+   state, or `Fresh mind …` when it didn't — check the deploy logs to confirm.
 4. **Set Variables** (Service → *Variables*):
    - `ANTHROPIC_API_KEY` = your key *(required for the live model — never commit it)*
    - `STATE_FILE` = `/data/state.json`  *(persist onto the volume)*
@@ -144,6 +147,11 @@ caps, spent-today, pending count) — never the key.
   total pulses; dark words raise a shared "drift" (corruption) that decays in the light.
 - `creature.html` is a thin viewer: it renders whatever the stream sends and POSTs
   transmissions. Opened without the server, it runs a private solo entity instead.
+- **History.** Every line is numbered and appended to `history.jsonl` (the permanent,
+  full record). A joining viewer gets the last ~200 lines instantly; `▲ load earlier`
+  pages further back through `GET /history?before=<n>` all the way to line 1. `state.json`
+  keeps only the hot tail in memory — the complete history lives in `history.jsonl`, so
+  both belong on the persistent volume.
 
 ## Files
 
